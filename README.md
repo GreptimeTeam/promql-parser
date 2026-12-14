@@ -53,6 +53,27 @@ VectorSelector(VectorSelector { name: Some("http_requests_total"), matchers: Mat
 This crate declares compatible with [prometheus v3.8][prom-v3.8], which is
 released at 2025-11-28. Any revision on PromQL after this commit is not guaranteed.
 
+One deliberate deviation affects string literals. Hexadecimal (`\xNN`) and octal
+(`\NNN`, exactly three digits, at most `\377`) escapes denote single bytes; the
+decoded bytes accumulate, so consecutive escapes may spell one multi-byte UTF-8
+character, and the fully decoded string must be valid UTF-8. Go's
+`strconv.Unquote` instead accepts arbitrary bytes into a `string`, so a literal
+that Go parses may be rejected here with `invalid syntax`. This applies wherever
+a quoted literal is unquoted, including label names and values. Code point
+escapes (`\uNNNN`, `\UNNNNNNNN`), native characters and backquoted strings (which
+do not interpret escapes) are unaffected.
+
+| Literal | Result | Note |
+| --- | --- | --- |
+| `"\xc3\xbf"`, `"\303\277"` | accepted, `ÿ` | two byte escapes, one character |
+| `"\u00ff"`, `"ÿ"` | accepted, `ÿ` | same value as above |
+| `` `c\xff` `` | accepted, `c\xff` | backquoted, kept verbatim |
+| `"\xff"`, `"\377"` | rejected, `invalid syntax` | byte is not valid UTF-8 |
+| `"\xc3"`, `"\xc3\x28"` | rejected, `invalid syntax` | truncated or malformed sequence |
+
+This note records a known behaviour difference; it is not a claim of complete
+compatibility with the Prometheus parser.
+
 ## Community Extensions
 
 There are a number of community projects that extend promql-parser or
