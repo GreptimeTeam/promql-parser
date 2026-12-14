@@ -140,12 +140,12 @@ mod tests {
             ),
             // \a is not valid character in rust, use \u{7} instead
             (
-                r#""\a\b\f\n\r\t\v\\\" - \xFF\377\u1234\U00010111\U0001011111☺""#,
-                Expr::from("\u{7}\u{8}\u{c}\n\r\t\u{b}\\\" - ÿÿሴ𐄑𐄑11☺"),
+                r#""\a\b\f\n\r\t\v\\\" - \u1234\U00010111\U0001011111☺""#,
+                Expr::from("\u{7}\u{8}\u{c}\n\r\t\u{b}\\\" - ሴ𐄑𐄑11☺"),
             ),
             (
-                r"'\a\b\f\n\r\t\v\\\' - \xFF\377\u1234\U00010111\U0001011111☺'",
-                Expr::from("\u{7}\u{8}\u{c}\n\r\t\u{b}\\' - ÿÿሴ𐄑𐄑11☺"),
+                r"'\a\b\f\n\r\t\v\\\' - \u1234\U00010111\U0001011111☺'",
+                Expr::from("\u{7}\u{8}\u{c}\n\r\t\u{b}\\' - ሴ𐄑𐄑11☺"),
             ),
             // no escape in ` quoted string
             (
@@ -159,7 +159,87 @@ mod tests {
             (r"`\\``", "unterminated quoted string `"),
             (r#""\"#, "escape sequence not terminated"),
             (r#""\c""#, "unknown escape sequence 'c'"),
+            // Byte escapes that do not spell UTF-8 are rejected when unquoting.
+            (r#""\xFF""#, "invalid syntax"),
+            (r#""\377""#, "invalid syntax"),
+            (r#""\xc3""#, "invalid syntax"),
             // (r#""\x.""#, ""),
+        ];
+        assert_cases(Case::new_fail_cases(fail_cases));
+    }
+
+    #[test]
+    fn test_byte_escape_string_literals() {
+        let cases = vec![
+            // A literal `ÿ` and the same character spelled with escapes.
+            ("\"ÿ\"", Expr::from("ÿ")),
+            (r#""\xc3\xbf""#, Expr::from("ÿ")),
+            (r#""\u00ff""#, Expr::from("ÿ")),
+            // Nothing escaped at all.
+            (r#""plain text""#, Expr::from("plain text")),
+            // Backquoted strings keep escapes verbatim.
+            (r"`\xc3\xbf`", Expr::from(r"\xc3\xbf")),
+            (r"`c\xff`", Expr::from(r"c\xff")),
+            // Byte escapes, code point escapes and native characters mixed.
+            (
+                r#""\xc3\xbf/\u00ff/ÿ-\xf0\x9f\xa6\x80""#,
+                Expr::from("ÿ/ÿ/ÿ-🦀"),
+            ),
+            // Label names and values may both be spelled with byte escapes.
+            (r#"some_metric{"\xc3\xbf"="\xc3\xbf"}"#, {
+                let matchers = Matchers::new(vec![Matcher::new(MatchOp::Equal, "ÿ", "ÿ")]);
+                Expr::new_vector_selector(Some(String::from("some_metric")), matchers).unwrap()
+            }),
+        ];
+        assert_cases(Case::new_expr_cases(cases));
+
+        let call_cases = vec![
+            (
+                r#"label_replace(up{job="api"}, "dst", "\xc3\xbf", "src", "(.*)")"#,
+                {
+                    let matchers = Matchers::new(vec![Matcher::new(MatchOp::Equal, "job", "api")]);
+                    Expr::new_vector_selector(Some(String::from("up")), matchers).and_then(|ex| {
+                        Expr::new_call(
+                            get_function("label_replace").unwrap(),
+                            FunctionArgs::new_args(ex)
+                                .append_args(Expr::from("dst"))
+                                .append_args(Expr::from("ÿ"))
+                                .append_args(Expr::from("src"))
+                                .append_args(Expr::from("(.*)")),
+                        )
+                    })
+                },
+            ),
+            (r#"label_replace(up, "dst", "\u00ff", "src", "(.*)")"#, {
+                let ex = Expr::from(VectorSelector::from("up"));
+                Expr::new_call(
+                    get_function("label_replace").unwrap(),
+                    FunctionArgs::new_args(ex)
+                        .append_args(Expr::from("dst"))
+                        .append_args(Expr::from("ÿ"))
+                        .append_args(Expr::from("src"))
+                        .append_args(Expr::from("(.*)")),
+                )
+            }),
+            (r#"label_replace(up, `dst`, `c\xff`, `src`, `(.*)`)"#, {
+                let ex = Expr::from(VectorSelector::from("up"));
+                Expr::new_call(
+                    get_function("label_replace").unwrap(),
+                    FunctionArgs::new_args(ex)
+                        .append_args(Expr::from("dst"))
+                        .append_args(Expr::from(r"c\xff"))
+                        .append_args(Expr::from("src"))
+                        .append_args(Expr::from("(.*)")),
+                )
+            }),
+        ];
+        assert_cases(Case::new_result_cases(call_cases));
+
+        let fail_cases = vec![
+            (r#""\xff""#, "invalid syntax"),
+            (r#"some_metric{a="\xff"}"#, "invalid syntax"),
+            (r#"some_metric{"\xff"="a"}"#, "invalid syntax"),
+            (r#"some_metric{"\xc3"="a"}"#, "invalid syntax"),
         ];
         assert_cases(Case::new_fail_cases(fail_cases));
     }
