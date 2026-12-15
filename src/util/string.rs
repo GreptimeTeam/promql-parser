@@ -33,6 +33,9 @@ pub fn escape_string(s: &str) -> String {
 
 /// This function is modified from original go version
 /// https://github.com/prometheus/prometheus/blob/v3.8.0/util/strutil/quote.go
+///
+/// `\x` and octal escapes decode to single bytes, and the decoded value must be
+/// valid UTF-8; Go would keep such bytes in the returned string.
 pub fn unquote_string(s: &str) -> Result<String, String> {
     let n = s.len();
     if n < 2 {
@@ -66,19 +69,17 @@ pub fn unquote_string(s: &str) -> Result<String, String> {
         return Ok(inner.to_string());
     }
 
-    let mut res = String::with_capacity(3 * inner.len() / 2);
+    let mut res: Vec<u8> = Vec::with_capacity(inner.len());
     let mut rest = inner;
 
     while !rest.is_empty() {
-        let (c, tail) = unquote_char(rest, quote)?;
-        res.push(c);
-        rest = tail;
+        rest = unquote_char(rest, quote, &mut res)?;
     }
 
-    Ok(res)
+    String::from_utf8(res).map_err(|_| "invalid syntax".to_string())
 }
 
-fn unquote_char(s: &str, quote: u8) -> Result<(char, &str), String> {
+fn unquote_char<'a>(s: &'a str, quote: u8, res: &mut Vec<u8>) -> Result<&'a str, String> {
     let bytes = s.as_bytes();
     let c = bytes[0];
 
@@ -89,12 +90,14 @@ fn unquote_char(s: &str, quote: u8) -> Result<(char, &str), String> {
 
     if c < 0x80 {
         if c != b'\\' {
-            return Ok((c as char, &s[1..]));
+            res.push(c);
+            return Ok(&s[1..]);
         }
     } else {
         // Handle multi-byte UTF-8 character
         let r = s.chars().next().unwrap();
-        return Ok((r, &s[r.len_utf8()..]));
+        res.extend_from_slice(&bytes[..r.len_utf8()]);
+        return Ok(&s[r.len_utf8()..]);
     }
 
     // Hard case: backslash
@@ -105,14 +108,14 @@ fn unquote_char(s: &str, quote: u8) -> Result<(char, &str), String> {
     let c = bytes[1];
     let mut tail = &s[2..];
 
-    let value = match c {
-        b'a' => '\x07', // Alert/Bell
-        b'b' => '\x08', // Backspace
-        b'f' => '\x0c', // Form feed
-        b'n' => '\n',
-        b'r' => '\r',
-        b't' => '\t',
-        b'v' => '\x0b', // Vertical tab
+    match c {
+        b'a' => res.push(0x07), // Alert/Bell
+        b'b' => res.push(0x08), // Backspace
+        b'f' => res.push(0x0c), // Form feed
+        b'n' => res.push(b'\n'),
+        b'r' => res.push(b'\r'),
+        b't' => res.push(b'\t'),
+        b'v' => res.push(0x0b), // Vertical tab
         b'x' | b'u' | b'U' => {
             let n = match c {
                 b'x' => 2,
@@ -134,12 +137,15 @@ fn unquote_char(s: &str, quote: u8) -> Result<(char, &str), String> {
             tail = &tail[n..];
 
             if c == b'x' {
-                std::char::from_u32(v).ok_or("invalid syntax")?
+                // A single byte, which need not be valid UTF-8 on its own.
+                res.push(v as u8);
             } else {
                 if v > 0x10FFFF {
                     return Err("invalid syntax".to_string());
                 }
-                std::char::from_u32(v).ok_or("invalid syntax")?
+                let ch = std::char::from_u32(v).ok_or("invalid syntax")?;
+                let mut buf = [0u8; 4];
+                res.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
             }
         }
         b'0'..=b'7' => {
@@ -157,19 +163,19 @@ fn unquote_char(s: &str, quote: u8) -> Result<(char, &str), String> {
             if v > 255 {
                 return Err("invalid syntax".to_string());
             }
-            std::char::from_u32(v).ok_or("invalid syntax")?
+            res.push(v as u8);
         }
-        b'\\' => '\\',
+        b'\\' => res.push(b'\\'),
         b'\'' | b'"' => {
             if c != quote {
                 return Err("invalid syntax".to_string());
             }
-            c as char
+            res.push(c);
         }
         _ => return Err("invalid syntax".to_string()),
-    };
+    }
 
-    Ok((value, tail))
+    Ok(tail)
 }
 
 fn unhex(b: u8) -> Result<u32, String> {
@@ -302,6 +308,40 @@ mod tests {
         assert!(unquote_string(r#""\12""#).is_err()); // too short
         assert!(unquote_string(r#""\400""#).is_err()); // 400 octal = 256 decimal > 255
         assert!(unquote_string(r#""\8""#).is_err()); // invalid octal digit
+    }
+
+    #[test]
+    fn test_unquote_string_byte_escape_utf8() {
+        // `\xNN` denotes a byte, so neighbouring escapes may spell one character.
+        assert_eq!(unquote_string(r#""\xc3\xbf""#).unwrap(), "ÿ");
+        assert_eq!(unquote_string(r#""\xC3\xBF""#).unwrap(), "ÿ");
+        assert_eq!(unquote_string(r#""\u00ff""#).unwrap(), "ÿ");
+        assert_eq!(unquote_string("\"ÿ\"").unwrap(), "ÿ");
+        assert_eq!(
+            unquote_string(r#""\xc3\xbf""#).unwrap(),
+            unquote_string(r#""\u00ff""#).unwrap()
+        );
+
+        assert_eq!(unquote_string(r#""\xf0\x9f\xa6\x80""#).unwrap(), "🦀");
+        assert_eq!(
+            unquote_string(r#""a\xc3\xbfz-\u65e5\u672c""#).unwrap(),
+            "aÿz-日本"
+        );
+        assert_eq!(unquote_string(r#""\x00\x7f""#).unwrap(), "\x00\x7f");
+    }
+
+    #[test]
+    fn test_unquote_string_byte_escape_invalid_utf8() {
+        assert!(unquote_string(r#""\xff""#).is_err());
+        assert!(unquote_string(r#""\xc3""#).is_err());
+    }
+
+    #[test]
+    fn test_unquote_string_byte_escape_octal() {
+        // Go's unquoteChar reports octal escapes as bytes as well, not as code points.
+        assert_eq!(unquote_string(r#""\101\102""#).unwrap(), "AB");
+        assert_eq!(unquote_string(r#""\303\277""#).unwrap(), "ÿ");
+        assert!(unquote_string(r#""\377""#).is_err());
     }
 
     #[test]
