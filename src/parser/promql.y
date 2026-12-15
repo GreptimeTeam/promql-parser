@@ -158,7 +158,7 @@ expr -> Result<Expr, String>:
                 aggregate_expr { check_ast($1?) }
         |       at_expr { check_ast($1?) }
         |       binary_expr { check_ast($1?) }
-        |       function_call { check_ast($1?) }
+        |       function_call { $1 }
         |       matrix_selector { check_ast($1?) }
         |       number_literal { check_ast($1?) }
         |       offset_expr { check_ast($1?) }
@@ -355,15 +355,7 @@ function_call -> Result<Expr, String>:
                             None => Err(format!("unknown function with name '{name}'")),
                             Some(func) => {
                                 let (args, unary_plus) = $2?;
-                                // `+selector` is a unary expression, not a label selector,
-                                // but the AST does not keep the `+` sign.
-                                if unary_plus
-                                        && name == "info"
-                                        && matches!(args.args.get(1).map(|a| a.as_ref()), Some(Expr::VectorSelector(_)))
-                                {
-                                        return Err("expected label selectors only".into());
-                                }
-                                Expr::new_call(func, args)
+                                check_ast_for_call(Call { func, args }, unary_plus)
                             }
                         }
                 }
@@ -372,7 +364,7 @@ function_call -> Result<Expr, String>:
                         let name = $1?.val;
                         match get_function(&name) {
                             None => Err(format!("unknown function with name '{name}'")),
-                            Some(func) => Expr::new_call(func, $2?.0)
+                            Some(func) => check_ast(Expr::new_call(func, $2?.0)?)
                         }
                 }
 ;
@@ -384,18 +376,23 @@ function_call_body -> Result<(FunctionArgs, bool), String>:
 ;
 
 function_call_args -> Result<(FunctionArgs, bool), String>:
-                function_call_args COMMA expr
+                function_call_args COMMA function_call_arg
                 {
                         let (args, mut unary_plus) = $1?;
-                        if args.args.len() == 1 {
-                                let comma = $2.map_err(|_| "expected comma".to_string())?;
-                                let arg = Span::new(comma.span().end(), $span.end());
-                                unary_plus = starts_with_plus($lexer.span_str(arg));
+                        let (arg, starts_with_plus) = $3?;
+                        if args.len() == 1 {
+                                unary_plus = starts_with_plus;
                         }
-                        Ok((args.append_args($3?), unary_plus))
+                        Ok((args.append_args(arg), unary_plus))
                 }
         |       expr { Ok((FunctionArgs::new_args($1?), false)) }
         |       function_call_args COMMA { Err("trailing commas not allowed in function call args".into()) }
+;
+
+// The AST drops unary '+'. The expression span starts at the first token,
+// so the lexer has already skipped leading whitespace and comments.
+function_call_arg -> Result<(Expr, bool), String>:
+                expr { Ok(($1?, $lexer.span_str($span).starts_with('+'))) }
 ;
 
 /*
@@ -724,24 +721,14 @@ maybe_duration -> Result<Option<Duration>, String>:
 %%
 
 use std::time::Duration;
-use lrpar::Span;
 use crate::label::{Labels, Matcher, Matchers};
 use crate::parser::{AtModifier, BinModifier, Expr, FunctionArgs, LabelModifier, Offset, VectorMatchCardinality, VectorMatchFillValues};
-use crate::parser::ast::check_ast;
+use crate::parser::ast::{check_ast, check_ast_for_call, Call};
 use crate::parser::function::get_function;
 use crate::parser::lex::is_label;
 use crate::parser::production::{lexeme_to_string, lexeme_to_token, span_to_string};
 use crate::parser::token::{Token, T_IDENTIFIER};
 use crate::util::{parse_duration, parse_str_radix, unquote_string};
-
-/// Whether the first token of `source`, after blanks and comments, is `+`.
-fn starts_with_plus(source: &str) -> bool {
-    let mut rest = source.trim_start();
-    while rest.starts_with('#') {
-        rest = rest.split_once('\n').map_or("", |(_, r)| r).trim_start();
-    }
-    rest.starts_with('+')
-}
 
 fn update_optional_matching(
     modifier: Option<BinModifier>,

@@ -1472,7 +1472,7 @@ pub(crate) fn check_ast(expr: Expr) -> Result<Expr, String> {
     match expr {
         Expr::Binary(ex) => check_ast_for_binary_expr(ex),
         Expr::Aggregate(ex) => check_ast_for_aggregate_expr(ex),
-        Expr::Call(ex) => check_ast_for_call(ex),
+        Expr::Call(ex) => check_ast_for_call(ex, false),
         Expr::Unary(ex) => check_ast_for_unary(ex),
         Expr::Subquery(ex) => check_ast_for_subquery(ex),
         Expr::VectorSelector(ex) => check_ast_for_vector_selector(ex),
@@ -1617,7 +1617,7 @@ fn check_ast_for_aggregate_expr(ex: AggregateExpr) -> Result<Expr, String> {
     Ok(Expr::Aggregate(ex))
 }
 
-fn check_ast_for_call(ex: Call) -> Result<Expr, String> {
+pub(crate) fn check_ast_for_call(ex: Call, second_arg_unary_plus: bool) -> Result<Expr, String> {
     let name = ex.func.name;
 
     check_call_arity(
@@ -1647,17 +1647,23 @@ fn check_ast_for_call(ex: Call) -> Result<Expr, String> {
     // info() only accepts label selectors, without a metric name, as its second argument.
     if name.eq("info") {
         if let Some(arg) = ex.args.args.get(1) {
-            match arg.as_ref() {
-                Expr::VectorSelector(vs) if vs.name.is_some() => {
-                    return Err("expected label selectors only, got vector selector instead".into());
-                }
-                Expr::VectorSelector(_) => {}
-                _ => return Err("expected label selectors only".into()),
-            }
+            check_info_arg(arg, second_arg_unary_plus)?;
         }
     }
 
     Ok(Expr::Call(ex))
+}
+
+fn check_info_arg(arg: &Expr, unary_plus: bool) -> Result<(), String> {
+    match arg {
+        Expr::VectorSelector(vs) if !unary_plus => {
+            if vs.name.is_some() {
+                return Err("expected label selectors only, got vector selector instead".into());
+            }
+            Ok(())
+        }
+        _ => Err("expected label selectors only".into()),
+    }
 }
 
 fn check_call_arity(nargs: usize, variadic: i32, actual: usize, name: &str) -> Result<(), String> {
@@ -2916,8 +2922,16 @@ or
     fn test_info_second_arg_must_be_label_selector() {
         // https://github.com/prometheus/prometheus: info() only accepts label selectors
         // without a metric name as its second argument.
-        assert!(crate::parser::parse(r#"info(up, {job="api"})"#).is_ok());
-        assert!(crate::parser::parse("info(up)").is_ok());
+        for query in [
+            "info(up)",
+            r#"info(up, {job="api"})"#,
+            r#"info(+up, {job="api"})"#,
+            r#"info(up, {__name__="target_info"})"#,
+            r#"info(up, {job="api"} offset 5m)"#,
+            "info(up, # + comment\r {job=\"api\"})",
+        ] {
+            assert!(crate::parser::parse(query).is_ok(), "{query:?}");
+        }
 
         let err = crate::parser::parse("info(up, target_info)").unwrap_err();
         assert!(
@@ -2932,15 +2946,25 @@ or
         for query in [
             r#"info(up, +{job="api"})"#,
             "info(up, # comment\n +{job=\"api\"})",
+            "info(up, # comment\r +{job=\"api\"})",
+            "info(up, # comment\r\n +{job=\"api\"})",
             r#"info(up, ++{job="api"} offset 5m)"#,
+            r#"info(up, -{job="api"})"#,
+            r#"info(up, ({job="api"}))"#,
             "info(up, +target_info)",
+            "info(up, sum(up))",
         ] {
             let err = crate::parser::parse(query).unwrap_err();
-            assert!(err.contains("expected label selectors only"), "{err}");
+            assert_eq!(err, "expected label selectors only", "{query:?}");
         }
-        assert!(crate::parser::parse(r#"info(+up, {job="api"})"#).is_ok());
-        let err = crate::parser::parse("info(up, sum(up))").unwrap_err();
-        assert!(err.contains("expected label selectors only"), "{err}");
+        assert_eq!(
+            crate::parser::parse("info(up, +1)").unwrap_err(),
+            "expected type vector in call to function 'info', got scalar"
+        );
+        assert_eq!(
+            crate::parser::parse("info(up, +target_info, up)").unwrap_err(),
+            "expected at most 2 argument(s) in call to 'info', got 3"
+        );
     }
 
     #[test]
