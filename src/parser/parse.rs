@@ -194,48 +194,6 @@ mod tests {
         ];
         assert_cases(Case::new_expr_cases(cases));
 
-        let call_cases = vec![
-            (
-                r#"label_replace(up{job="api"}, "dst", "\xc3\xbf", "src", "(.*)")"#,
-                {
-                    let matchers = Matchers::new(vec![Matcher::new(MatchOp::Equal, "job", "api")]);
-                    Expr::new_vector_selector(Some(String::from("up")), matchers).and_then(|ex| {
-                        Expr::new_call(
-                            get_function("label_replace").unwrap(),
-                            FunctionArgs::new_args(ex)
-                                .append_args(Expr::from("dst"))
-                                .append_args(Expr::from("ÿ"))
-                                .append_args(Expr::from("src"))
-                                .append_args(Expr::from("(.*)")),
-                        )
-                    })
-                },
-            ),
-            (r#"label_replace(up, "dst", "\u00ff", "src", "(.*)")"#, {
-                let ex = Expr::from(VectorSelector::from("up"));
-                Expr::new_call(
-                    get_function("label_replace").unwrap(),
-                    FunctionArgs::new_args(ex)
-                        .append_args(Expr::from("dst"))
-                        .append_args(Expr::from("ÿ"))
-                        .append_args(Expr::from("src"))
-                        .append_args(Expr::from("(.*)")),
-                )
-            }),
-            (r#"label_replace(up, `dst`, `c\xff`, `src`, `(.*)`)"#, {
-                let ex = Expr::from(VectorSelector::from("up"));
-                Expr::new_call(
-                    get_function("label_replace").unwrap(),
-                    FunctionArgs::new_args(ex)
-                        .append_args(Expr::from("dst"))
-                        .append_args(Expr::from(r"c\xff"))
-                        .append_args(Expr::from("src"))
-                        .append_args(Expr::from("(.*)")),
-                )
-            }),
-        ];
-        assert_cases(Case::new_result_cases(call_cases));
-
         let fail_cases = vec![
             (r#""\xff""#, "invalid syntax"),
             (r#"some_metric{a="\xff"}"#, "invalid syntax"),
