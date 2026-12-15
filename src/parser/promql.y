@@ -158,7 +158,7 @@ expr -> Result<Expr, String>:
                 aggregate_expr { check_ast($1?) }
         |       at_expr { check_ast($1?) }
         |       binary_expr { check_ast($1?) }
-        |       function_call { check_ast($1?) }
+        |       function_call { $1 }
         |       matrix_selector { check_ast($1?) }
         |       number_literal { check_ast($1?) }
         |       offset_expr { check_ast($1?) }
@@ -175,15 +175,15 @@ expr -> Result<Expr, String>:
 aggregate_expr -> Result<Expr, String>:
                 aggregate_op aggregate_modifier function_call_body
                 {
-                        Expr::new_aggregate_expr($1?.id(), Some($2?), $3?)
+                        Expr::new_aggregate_expr($1?.id(), Some($2?), $3?.0)
                 }
         |       aggregate_op function_call_body aggregate_modifier
                 {
-                        Expr::new_aggregate_expr($1?.id(), Some($3?), $2?)
+                        Expr::new_aggregate_expr($1?.id(), Some($3?), $2?.0)
                 }
         |       aggregate_op function_call_body
                 {
-                        Expr::new_aggregate_expr($1?.id(), None, $2?)
+                        Expr::new_aggregate_expr($1?.id(), None, $2?.0)
                 }
 ;
 
@@ -353,7 +353,10 @@ function_call -> Result<Expr, String>:
                         let name = lexeme_to_string($lexer, &$1)?;
                         match get_function(&name) {
                             None => Err(format!("unknown function with name '{name}'")),
-                            Some(func) => Expr::new_call(func, $2?)
+                            Some(func) => {
+                                let (args, unary_plus) = $2?;
+                                check_ast_for_call(Call { func, args }, unary_plus)
+                            }
                         }
                 }
         |       at_modifier_preprocessors function_call_body
@@ -361,20 +364,35 @@ function_call -> Result<Expr, String>:
                         let name = $1?.val;
                         match get_function(&name) {
                             None => Err(format!("unknown function with name '{name}'")),
-                            Some(func) => Expr::new_call(func, $2?)
+                            Some(func) => check_ast(Expr::new_call(func, $2?.0)?)
                         }
                 }
 ;
 
-function_call_body -> Result<FunctionArgs, String>:
+// The flag tells whether the second argument is written with a unary `+`.
+function_call_body -> Result<(FunctionArgs, bool), String>:
                 LEFT_PAREN function_call_args RIGHT_PAREN { $2 }
-        |       LEFT_PAREN RIGHT_PAREN { Ok(FunctionArgs::empty_args()) }
+        |       LEFT_PAREN RIGHT_PAREN { Ok((FunctionArgs::empty_args(), false)) }
 ;
 
-function_call_args -> Result<FunctionArgs, String>:
-                function_call_args COMMA expr { Ok($1?.append_args($3?)) }
-        |       expr { Ok(FunctionArgs::new_args($1?)) }
+function_call_args -> Result<(FunctionArgs, bool), String>:
+                function_call_args COMMA function_call_arg
+                {
+                        let (args, mut unary_plus) = $1?;
+                        let (arg, starts_with_plus) = $3?;
+                        if args.len() == 1 {
+                                unary_plus = starts_with_plus;
+                        }
+                        Ok((args.append_args(arg), unary_plus))
+                }
+        |       expr { Ok((FunctionArgs::new_args($1?), false)) }
         |       function_call_args COMMA { Err("trailing commas not allowed in function call args".into()) }
+;
+
+// The AST drops unary '+'. The expression span starts at the first token,
+// so the lexer has already skipped leading whitespace and comments.
+function_call_arg -> Result<(Expr, bool), String>:
+                expr { Ok(($1?, $lexer.span_str($span).starts_with('+'))) }
 ;
 
 /*
@@ -705,7 +723,7 @@ maybe_duration -> Result<Option<Duration>, String>:
 use std::time::Duration;
 use crate::label::{Labels, Matcher, Matchers};
 use crate::parser::{AtModifier, BinModifier, Expr, FunctionArgs, LabelModifier, Offset, VectorMatchCardinality, VectorMatchFillValues};
-use crate::parser::ast::check_ast;
+use crate::parser::ast::{check_ast, check_ast_for_call, Call};
 use crate::parser::function::get_function;
 use crate::parser::lex::is_label;
 use crate::parser::production::{lexeme_to_string, lexeme_to_token, span_to_string};
