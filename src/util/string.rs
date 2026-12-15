@@ -71,7 +71,7 @@ pub fn unquote_string(s: &str) -> Result<String, String> {
 
     // `\xNN` and octal escapes denote single bytes, so decoding accumulates bytes
     // and the whole literal is checked for UTF-8 validity at the end.
-    let mut res: Vec<u8> = Vec::with_capacity(3 * inner.len() / 2);
+    let mut res: Vec<u8> = Vec::with_capacity(inner.len());
     let mut rest = inner;
 
     while !rest.is_empty() {

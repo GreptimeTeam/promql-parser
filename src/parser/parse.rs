@@ -174,6 +174,7 @@ mod tests {
             // A literal `ÿ` and the same character spelled with escapes.
             ("\"ÿ\"", Expr::from("ÿ")),
             (r#""\xc3\xbf""#, Expr::from("ÿ")),
+            (r"'\xc3\277'", Expr::from("ÿ")),
             (r#""\u00ff""#, Expr::from("ÿ")),
             // Nothing escaped at all.
             (r#""plain text""#, Expr::from("plain text")),
