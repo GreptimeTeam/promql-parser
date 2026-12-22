@@ -19,6 +19,7 @@ pub mod number;
 mod string;
 pub mod visitor;
 
+pub(crate) use duration::duration_from_secs;
 pub use duration::{display_duration, parse_duration};
 pub use number::parse_str_radix;
 pub use string::{escape_string, unquote_string};

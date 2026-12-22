@@ -1171,6 +1171,11 @@ mod tests {
             ("foo[5m1h]", "not a valid duration string: 5m1h"),
             ("foo[5m1m]", "not a valid duration string: 5m1m"),
             ("foo[0m]", "duration must be greater than 0"),
+            ("foo[1e20]", "duration out of range"),
+            ("foo[1e400]", "duration out of range"),
+            ("foo[99999999999999999999ms]", "duration out of range"),
+            ("foo offset 1e20", "duration out of range"),
+            ("foo offset -1e20", "duration out of range"),
             (
                 r#"foo["5m"]"#,
                 r#"unexpected character inside brackets: '"'"#,
@@ -2259,6 +2264,8 @@ mod tests {
         assert_cases(Case::new_result_cases(cases));
 
         let fail_cases = vec![
+            ("foo[1e20:5m]", "duration out of range"),
+            ("foo[5m:1e20]", "duration out of range"),
             (
                 "test[5d] OFFSET 10s [10m:5s]",
                 "subquery is only allowed on vector, got matrix instead",
