@@ -51,6 +51,14 @@ const ALL_CAPS: [(&str, Duration); 7] = [
     ("ms", MILLI_DURATION),
 ];
 
+const OUT_OF_RANGE: &str = "duration out of range";
+
+/// converts a number of seconds into a Duration, or returns an error
+/// if it is negative, NaN or too big.
+pub(crate) fn duration_from_secs(secs: f64) -> Result<Duration, String> {
+    Duration::try_from_secs_f64(secs).map_err(|_| OUT_OF_RANGE.into())
+}
+
 /// parses a string into a Duration, assuming that a year
 /// always has 365d, a week always has 7d, and a day always has 24h.
 ///
@@ -77,7 +85,7 @@ pub fn parse_duration(ds: &str) -> Result<Duration, String> {
 
     // the duration is float number of seconds
     if let Ok(float_duration) = ds.parse::<f64>() {
-        return Ok(Duration::from_secs_f64(float_duration));
+        return duration_from_secs(float_duration);
     }
 
     if !DURATION_RE.is_match(ds) {
@@ -85,25 +93,21 @@ pub fn parse_duration(ds: &str) -> Result<Duration, String> {
     }
 
     let caps = DURATION_RE.captures(ds).unwrap();
-    let dur = ALL_CAPS
-        .into_iter()
-        // map captured string to Option<Duration> iterator
-        // FIXME: None is ignored in closure. It is better to tell users which part is wrong.
-        .map(|(title, duration)| {
-            caps.name(title)
-                .and_then(|cap| cap.as_str().parse::<u32>().ok())
-                .and_then(|v| duration.checked_mul(v))
-        })
-        .try_fold(Duration::ZERO, |acc, x| {
-            acc.checked_add(x.unwrap_or(Duration::ZERO))
-                .ok_or_else(|| "duration overflowed".into())
-        });
-
-    if matches!(dur, Ok(d) if d == Duration::ZERO) {
-        Err("duration must be greater than 0".into())
-    } else {
-        dur
+    let mut millis = 0;
+    for (title, unit) in ALL_CAPS {
+        if let Some(cap) = caps.name(title) {
+            let v: u64 = cap.as_str().parse().map_err(|_| OUT_OF_RANGE)?;
+            // seven u64 values times at most a year in ms always fit in u128
+            millis += unit.as_millis() * u128::from(v);
+        }
     }
+
+    if millis == 0 {
+        return Err("duration must be greater than 0".into());
+    }
+
+    let secs = u64::try_from(millis / 1000).map_err(|_| OUT_OF_RANGE)?;
+    Ok(Duration::from_secs(secs) + Duration::from_millis((millis % 1000) as u64))
 }
 
 /// display Duration in Prometheus format
@@ -202,6 +206,9 @@ mod tests {
             (".5", Duration::from_secs_f64(0.5)),
             ("1", Duration::from_secs_f64(1.)),
             ("11.2345", Duration::from_secs_f64(11.2345)),
+            // units that do not fit in u32
+            ("5184000000ms", DAY_DURATION * 60),
+            ("1h5184000000ms", DAY_DURATION * 60 + HOUR_DURATION),
         ];
 
         for (s, expect) in ds {
@@ -233,6 +240,22 @@ mod tests {
         let ds = vec!["1y1m1d", "-1w", "1.5d", "d", "", "0", "0w", "0s"];
         for d in ds {
             assert!(parse_duration(d).is_err(), "{d} is invalid duration!");
+        }
+
+        let ds = vec![
+            "1e20",
+            "-5",
+            "inf",
+            "nan",
+            "18446744073709551615y",
+            "1h99999999999999999999ms",
+        ];
+        for d in ds {
+            assert_eq!(
+                parse_duration(d),
+                Err("duration out of range".to_string()),
+                "{d}"
+            );
         }
     }
 
