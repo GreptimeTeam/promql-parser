@@ -62,7 +62,13 @@ pub fn walk_expr<V: ExprVisitor>(visitor: &mut V, expr: &Expr) -> Result<bool, V
     }
 
     let recurse = match expr {
-        Expr::Aggregate(AggregateExpr { expr, .. }) => walk_expr(visitor, expr)?,
+        Expr::Aggregate(AggregateExpr { expr, param, .. }) => {
+            walk_expr(visitor, expr)?
+                && match param {
+                    Some(param) => walk_expr(visitor, param)?,
+                    None => true,
+                }
+        }
         Expr::Unary(UnaryExpr { expr }) => walk_expr(visitor, expr)?,
         Expr::Binary(BinaryExpr { lhs, rhs, .. }) => {
             walk_expr(visitor, lhs)? && walk_expr(visitor, rhs)?
@@ -115,7 +121,13 @@ pub fn walk_expr_mut<V: ExprVisitorMut>(
     }
 
     let recurse = match expr {
-        Expr::Aggregate(AggregateExpr { expr, .. }) => walk_expr_mut(visitor, expr)?,
+        Expr::Aggregate(AggregateExpr { expr, param, .. }) => {
+            walk_expr_mut(visitor, expr)?
+                && match param {
+                    Some(param) => walk_expr_mut(visitor, param)?,
+                    None => true,
+                }
+        }
         Expr::Unary(UnaryExpr { expr }) => walk_expr_mut(visitor, expr)?,
         Expr::Binary(BinaryExpr { lhs, rhs, .. }) => {
             walk_expr_mut(visitor, lhs)? && walk_expr_mut(visitor, rhs)?
@@ -307,6 +319,28 @@ mod tests {
         assert!(walk_expr(&mut visitor, &ast).unwrap());
     }
 
+    #[test]
+    fn test_aggregate_param() {
+        let mut visitor = NamespaceVisitor {
+            namespace: "sample".to_string(),
+        };
+
+        let ast =
+            parser::parse("topk(scalar(foo{namespace=\"sample\"}), bar{namespace=\"sample\"})")
+                .unwrap();
+        assert!(walk_expr(&mut visitor, &ast).unwrap());
+
+        let ast = parser::parse("topk(scalar(foo{}), bar{namespace=\"sample\"})").unwrap();
+        assert!(!walk_expr(&mut visitor, &ast).unwrap());
+
+        let ast = parser::parse("topk(scalar(foo{namespace=\"sample\"}), bar{})").unwrap();
+        assert!(!walk_expr(&mut visitor, &ast).unwrap());
+
+        // the visitor rejects literals, wherever they are
+        let ast = parser::parse("topk(5, bar{namespace=\"sample\"})").unwrap();
+        assert!(!walk_expr(&mut visitor, &ast).unwrap());
+    }
+
     struct LabelInjectorVisitor {
         label_name: String,
         label_value: String,
@@ -415,6 +449,27 @@ mod tests {
             }
         } else {
             panic!("expected a Binary expression");
+        }
+    }
+
+    #[test]
+    fn test_inject_label_into_aggregate_param() {
+        let cases = [
+            (false, r#"topk(scalar(foo{env="prod"}), bar{env="prod"})"#),
+            // The walk stops at the aggregated expression, before the parameter.
+            (true, r#"topk(scalar(foo), bar{env="prod"})"#),
+        ];
+
+        for (inject_once, expected) in cases {
+            let mut ast = parser::parse("topk(scalar(foo), bar)").unwrap();
+            let mut visitor = LabelInjectorVisitor {
+                label_name: "env".to_string(),
+                label_value: "prod".to_string(),
+                inject_once,
+            };
+
+            assert_eq!(walk_expr_mut(&mut visitor, &mut ast), Ok(!inject_once));
+            assert_eq!(ast.to_string(), expected);
         }
     }
 
