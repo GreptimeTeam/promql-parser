@@ -362,13 +362,12 @@ where
         }
         Some(AtModifier::At(time)) => {
             map.serialize_entry("startOrEnd", &None::<&str>)?;
-            map.serialize_entry(
-                "timestamp",
-                &time
-                    .duration_since(SystemTime::UNIX_EPOCH)
-                    .unwrap_or(Duration::ZERO)
-                    .as_millis(),
-            )?;
+            match time.duration_since(SystemTime::UNIX_EPOCH) {
+                Ok(d) => map.serialize_entry("timestamp", &d.as_millis())?,
+                Err(e) => {
+                    map.serialize_entry("timestamp", &(-(e.duration().as_millis() as i128)))?
+                }
+            }
         }
         None => {
             map.serialize_entry("startOrEnd", &None::<&str>)?;
@@ -429,12 +428,10 @@ impl fmt::Display for AtModifier {
         match self {
             AtModifier::Start => write!(f, "@ {}()", token_display(T_START)),
             AtModifier::End => write!(f, "@ {}()", token_display(T_END)),
-            AtModifier::At(time) => {
-                let d = time
-                    .duration_since(SystemTime::UNIX_EPOCH)
-                    .unwrap_or(Duration::ZERO); // This should not happen
-                write!(f, "@ {:.3}", d.as_secs_f64())
-            }
+            AtModifier::At(time) => match time.duration_since(SystemTime::UNIX_EPOCH) {
+                Ok(d) => write!(f, "@ {:.3}", d.as_secs_f64()),
+                Err(e) => write!(f, "@ -{:.3}", e.duration().as_secs_f64()),
+            },
         }
     }
 }
@@ -1754,6 +1751,37 @@ fn check_ast_for_vector_selector(ex: VectorSelector) -> Result<Expr, String> {
 mod tests {
     use super::*;
     use crate::label::{MatchOp, Matcher};
+
+    #[test]
+    fn test_signed_at_display() {
+        for query in [
+            "foo @ -0.125",
+            "foo[5m:1m] @ -1.250",
+            "foo @ 0.000",
+            "foo @ 1.250",
+            "foo",
+        ] {
+            let expr = crate::parser::parse(query).unwrap();
+            assert_eq!(expr.to_string(), query);
+            assert_eq!(expr.prettify(), query);
+        }
+    }
+
+    #[cfg(feature = "ser")]
+    #[test]
+    fn test_signed_at_timestamp() {
+        for (query, expected) in [
+            ("foo @ -0.125", Some(-125)),
+            ("foo[5m:1m] @ -1.25", Some(-1250)),
+            ("foo @ 0", Some(0)),
+            ("foo @ 1.25", Some(1250)),
+            ("foo", None),
+        ] {
+            let expr = crate::parser::parse(query).unwrap();
+            let json = serde_json::to_value(expr).unwrap();
+            assert_eq!(json["timestamp"], serde_json::json!(expected));
+        }
+    }
 
     #[test]
     fn test_valid_at_modifier() {
