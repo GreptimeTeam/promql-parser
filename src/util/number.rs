@@ -30,6 +30,7 @@ pub fn parse_str_radix(s: &str) -> Result<f64, String> {
     if !is_not_decimal
         && (st.starts_with("-0") || st.starts_with("+0") || st.starts_with('0'))
         && !st.contains('.')
+        && !st.contains('e')
         && !st.contains('8')
         && !st.contains('9')
         && !st.eq("0")
@@ -85,7 +86,17 @@ mod tests {
         assert_eq!(parse_str_radix("+0").unwrap(), 0_f64);
         assert_eq!(parse_str_radix("-0").unwrap(), 0_f64);
         assert_eq!(parse_str_radix("0").unwrap(), 0_f64);
+        assert_eq!(parse_str_radix("0e5").unwrap(), 0_f64);
+        assert_eq!(parse_str_radix("0E5").unwrap(), 0_f64);
+        assert_eq!(parse_str_radix("+0e5").unwrap(), 0_f64);
+        assert_eq!(parse_str_radix("-0e5").unwrap(), 0_f64);
+        assert_eq!(parse_str_radix("01e2").unwrap(), 100_f64);
+        assert_eq!(parse_str_radix("-01e-2").unwrap(), -0.01_f64);
+        assert_eq!(parse_str_radix("+01E+2").unwrap(), 100_f64);
+        assert_eq!(parse_str_radix("0x1e").unwrap(), 30_f64);
 
+        assert!(parse_str_radix("").is_err());
+        assert!(parse_str_radix("0e").is_err());
         assert!(parse_str_radix("rust").is_err());
         assert!(parse_str_radix("0xgolang").is_err());
         assert!(parse_str_radix("0clojure").is_err());
