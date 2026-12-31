@@ -659,3 +659,134 @@ fn test_serialize() {
         "type":"binaryExpr"
     });
 }
+
+#[test]
+fn test_serialize_bin_modifier_group_cardinality() {
+    assert_json_ser_eq!("foo * on(branch) group_left(a, b) bar", {
+        "bool": false,
+        "lhs": {
+            "matchers": [],
+            "name": "foo",
+            "offset": 0,
+            "type": "vectorSelector",
+            "startOrEnd": null,
+            "timestamp": null
+        },
+        "matching": {
+            "card": "many-to-one",
+            "include": ["a", "b"],
+            "labels": ["branch"],
+            "on": true,
+            "fillValues": {
+                "lhs": null,
+                "rhs": null
+            }
+        },
+        "op": "*",
+        "rhs": {
+            "matchers": [],
+            "name": "bar",
+            "offset": 0,
+            "type": "vectorSelector",
+            "startOrEnd": null,
+            "timestamp": null
+        },
+        "type": "binaryExpr"
+    });
+
+    assert_json_ser_eq!("foo * ignoring(branch) group_right(c) bar", {
+        "bool": false,
+        "lhs": {
+            "matchers": [],
+            "name": "foo",
+            "offset": 0,
+            "type": "vectorSelector",
+            "startOrEnd": null,
+            "timestamp": null
+        },
+        "matching": {
+            "card": "one-to-many",
+            "include": ["c"],
+            "labels": ["branch"],
+            "on": false,
+            "fillValues": {
+                "lhs": null,
+                "rhs": null
+            }
+        },
+        "op": "*",
+        "rhs": {
+            "matchers": [],
+            "name": "bar",
+            "offset": 0,
+            "type": "vectorSelector",
+            "startOrEnd": null,
+            "timestamp": null
+        },
+        "type": "binaryExpr"
+    });
+
+    assert_json_ser_eq!("foo * on(branch) group_left bar", {
+        "bool": false,
+        "lhs": {
+            "matchers": [],
+            "name": "foo",
+            "offset": 0,
+            "type": "vectorSelector",
+            "startOrEnd": null,
+            "timestamp": null
+        },
+        "matching": {
+            "card": "many-to-one",
+            "include": [],
+            "labels": ["branch"],
+            "on": true,
+            "fillValues": {
+                "lhs": null,
+                "rhs": null
+            }
+        },
+        "op": "*",
+        "rhs": {
+            "matchers": [],
+            "name": "bar",
+            "offset": 0,
+            "type": "vectorSelector",
+            "startOrEnd": null,
+            "timestamp": null
+        },
+        "type": "binaryExpr"
+    });
+
+    assert_json_ser_eq!("foo * ignoring() group_left(a) bar", {
+        "bool": false,
+        "lhs": {
+            "matchers": [],
+            "name": "foo",
+            "offset": 0,
+            "type": "vectorSelector",
+            "startOrEnd": null,
+            "timestamp": null
+        },
+        "matching": {
+            "card": "many-to-one",
+            "include": ["a"],
+            "labels": [],
+            "on": false,
+            "fillValues": {
+                "lhs": null,
+                "rhs": null
+            }
+        },
+        "op": "*",
+        "rhs": {
+            "matchers": [],
+            "name": "bar",
+            "offset": 0,
+            "type": "vectorSelector",
+            "startOrEnd": null,
+            "timestamp": null
+        },
+        "type": "binaryExpr"
+    });
+}
