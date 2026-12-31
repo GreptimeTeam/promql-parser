@@ -318,14 +318,13 @@ impl fmt::Display for Matchers {
         if or_matchers.is_empty() {
             write!(f, "{}", join_vector(simple_matchers, ",", true))
         } else {
-            let or_matchers_string =
-                self.or_matchers
-                    .iter()
-                    .fold(String::new(), |or_matchers_str, pair| {
-                        format!("{} or {}", or_matchers_str, join_vector(pair, ", ", false))
-                    });
-            let or_matchers_string = or_matchers_string.trim_start_matches(" or").trim();
-            write!(f, "{or_matchers_string}")
+            for (i, group) in or_matchers.iter().enumerate() {
+                if i > 0 {
+                    f.write_str(" or ")?;
+                }
+                f.write_str(&join_vector(group, ", ", false))?;
+            }
+            Ok(())
         }
     }
 }
