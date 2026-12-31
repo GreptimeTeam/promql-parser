@@ -299,41 +299,26 @@ where
         &this.as_ref().map(|t| t.return_bool).unwrap_or(false),
     )?;
     if let Some(t) = this {
-        if let Some(labels) = &t.matching {
-            map.serialize_key("matching")?;
-
-            match labels {
-                LabelModifier::Include(labels) => {
-                    let value = json!({
-                        "card": t.card,
-                        "include": [],
-                        "labels": labels,
-                        "on": true,
-                        "fillValues": t.fill_values,
-                    });
-                    map.serialize_value(&value)?;
-                }
-                LabelModifier::Exclude(labels) => {
-                    let value = json!({
-                        "card": t.card,
-                        "include": [],
-                        "labels": labels,
-                        "on": false,
-                        "fillValues": t.fill_values,
-                    });
-                    map.serialize_value(&value)?;
-                }
-            }
-        } else {
-            let value = json!({
-                "card": t.card,
-                "include": [],
-                "labels": [],
-                "on": false,
-                "fillValues": t.fill_values,
-            });
-            map.serialize_entry("matching", &value)?;
-        }
+        let (card, include) = match &t.card {
+            VectorMatchCardinality::OneToOne => ("one-to-one", None),
+            VectorMatchCardinality::ManyToOne(labels) => ("many-to-one", Some(labels)),
+            VectorMatchCardinality::OneToMany(labels) => ("one-to-many", Some(labels)),
+            VectorMatchCardinality::ManyToMany => ("many-to-many", None),
+        };
+        let include = include.map(|l| json!(l)).unwrap_or_else(|| json!([]));
+        let (labels, on) = match &t.matching {
+            Some(LabelModifier::Include(labels)) => (json!(labels), true),
+            Some(LabelModifier::Exclude(labels)) => (json!(labels), false),
+            None => (json!([]), false),
+        };
+        let value = json!({
+            "card": card,
+            "include": include,
+            "labels": labels,
+            "on": on,
+            "fillValues": t.fill_values,
+        });
+        map.serialize_entry("matching", &value)?;
     } else {
         map.serialize_entry("matching", &None::<bool>)?;
     }
