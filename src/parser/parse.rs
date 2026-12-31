@@ -2501,6 +2501,8 @@ mod tests {
 
         let display_cases = [
             r#"a{label1="1"}"#,
+            r#"a{origin="west" or region="east"}"#,
+            r#"a{or="west" or region="east"}"#,
             r#"a{label1="1" or label2="2"}"#,
             r#"a{label1="1" or label2="2" or label3="3" or label4="4"}"#,
             r#"a{label1="1", label2="2" or label3="3" or label4="4"}"#,
